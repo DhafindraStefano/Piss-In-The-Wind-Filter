@@ -28,6 +28,41 @@ final class Piss_In_The_Wind_FilterTests: XCTestCase {
         // https://developer.apple.com/documentation/xctest
     }
 
+    private func makeTestRGB(width: Int, height: Int) -> Data {
+        var bytes = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 3
+                bytes[i] = UInt8((x * 255) / max(width - 1, 1))
+                bytes[i + 1] = UInt8((y * 255) / max(height - 1, 1))
+                bytes[i + 2] = 128
+            }
+        }
+        return Data(bytes)
+    }
+
+    func testPixelatedKissesRunsThroughEmbeddedPython() async throws {
+        let w = 48, h = 32
+        let rgb = makeTestRGB(width: w, height: h)
+        let result = try await PythonRuntime.apply(
+            function: FilterKind.pixelatedKisses.functionName,
+            rgb: rgb, width: w, height: h,
+            params: FilterKind.pixelatedKisses.defaultParamValues()
+        )
+        XCTAssertEqual(result.count, w * h * 3)
+    }
+
+    func testDeluxeRunsThroughEmbeddedPython() async throws {
+        let w = 48, h = 32
+        let rgb = makeTestRGB(width: w, height: h)
+        let result = try await PythonRuntime.apply(
+            function: FilterKind.deluxe.functionName,
+            rgb: rgb, width: w, height: h,
+            params: FilterKind.deluxe.defaultParamValues()
+        )
+        XCTAssertEqual(result.count, w * h * 3)
+    }
+
     func testPerformanceExample() throws {
         // This is an example of a performance test case.
         self.measure {
