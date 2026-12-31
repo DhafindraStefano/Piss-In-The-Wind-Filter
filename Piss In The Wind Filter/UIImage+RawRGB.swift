@@ -11,7 +11,7 @@ import UIKit
 extension UIImage {
     /// Redraws the image (respecting its orientation) into a top-left-origin,
     /// alpha-free RGB8 buffer.
-    func normalizedRGBBytes() -> (data: Data, width: Int, height: Int)? {
+    nonisolated func normalizedRGBBytes() -> (data: Data, width: Int, height: Int)? {
         let targetSize = CGSize(width: max(1, floor(size.width)), height: max(1, floor(size.height)))
 
         let format = UIGraphicsImageRendererFormat()
@@ -62,7 +62,7 @@ extension UIImage {
     }
 
     /// Rebuilds a UIImage from a raw RGB8 buffer of the given dimensions.
-    static func fromRGBBytes(_ data: Data, width: Int, height: Int) -> UIImage? {
+    nonisolated static func fromRGBBytes(_ data: Data, width: Int, height: Int) -> UIImage? {
         guard data.count == width * height * 3 else { return nil }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }

@@ -11,6 +11,13 @@ are defined in `FilterKind.swift` and forwarded as kwargs through
 `PythonRuntime.swift` -> `PythonBridge.m` -> the matching `run_*` function
 in `ios_filters.py`.
 
+Story Background (`StoryBackground.swift`, Core Image, no Python) puts a
+photo of any shape on a 1080x1920 Instagram story and fills the empty space
+with the photo's own mirrored, blurred edges. It is optional and so is the
+filter: `ContentView.render()` makes the story first, then runs the filter
+over the whole canvas, so grain and colours are the same on photo and
+background.
+
 `app_packages.iphoneos` / `app_packages.iphonesimulator` are vendored,
 iOS-cross-compiled numpy/Pillow wheels rsynced into the app bundle by the
 build's Run Script phase — required for every build (device or simulator),

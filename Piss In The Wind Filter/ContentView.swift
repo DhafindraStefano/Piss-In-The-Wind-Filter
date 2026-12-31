@@ -10,8 +10,11 @@ import PhotosUI
 import Photos
 
 struct ContentView: View {
+    @State private var filterOn = true
     @State private var selectedFilter: FilterKind = .pixelatedKisses
     @State private var paramValues: [String: Double] = FilterKind.pixelatedKisses.defaultParamValues()
+
+    @State private var storyBackground = false
 
     @State private var pickerItem: PhotosPickerItem?
     @State private var sourceImage: UIImage?
@@ -54,8 +57,15 @@ struct ContentView: View {
                 Task { await loadPicked(newItem) }
             }
             .onChange(of: selectedFilter) { _, newFilter in
-                paramValues = newFilter.defaultParamValues()
-                Task { await runFilter() }
+                // Merged, so the background's own slider stays where it is.
+                paramValues.merge(newFilter.defaultParamValues()) { $1 }
+                Task { await render() }
+            }
+            .onChange(of: filterOn) {
+                Task { await render() }
+            }
+            .onChange(of: storyBackground) {
+                Task { await render() }
             }
             .alert("Something went wrong", isPresented: $showError, presenting: errorMessage) { _ in
                 Button("OK", role: .cancel) {}
@@ -76,7 +86,7 @@ struct ContentView: View {
                     if let param = editingParam, let typed = Double(editingText) {
                         let clamped = min(max(typed, param.displayRange.lowerBound), param.displayRange.upperBound)
                         paramValues[param.key] = param.modelValue(fromDisplay: clamped)
-                        Task { await runFilter() }
+                        Task { await render() }
                     }
                     editingParam = nil
                 }
@@ -85,10 +95,10 @@ struct ContentView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Revert", role: .destructive) {
                     paramValues = selectedFilter.defaultParamValues()
-                    Task { await runFilter() }
+                    Task { await render() }
                 }
             } message: {
-                Text("This resets every slider for \"\(selectedFilter.rawValue)\" back to its default value.")
+                Text("This resets every slider back to its default value.")
             }
             .overlay(alignment: .bottom) {
                 if didSave {
@@ -114,6 +124,8 @@ struct ContentView: View {
                     .resizable()
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: 16))
+                    // A story at full width would push the sliders off screen.
+                    .frame(height: storyBackground ? 480 : nil)
             } else if let sourceImage {
                 Image(uiImage: sourceImage)
                     .resizable()
@@ -143,55 +155,26 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 16) {
-            Picker("Filter", selection: $selectedFilter) {
-                ForEach(FilterKind.allCases) { filter in
-                    Text(filter.rawValue).tag(filter)
+            VStack(spacing: 12) {
+                Toggle("Story Background", isOn: $storyBackground)
+                if storyBackground {
+                    paramRow(StoryBackground.edgeBlur)
                 }
             }
-            .pickerStyle(.segmented)
             .padding(.horizontal)
 
             VStack(spacing: 12) {
-                ForEach(selectedFilter.params) { param in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(param.label)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button {
-                                let display = param.displayValue(paramValues[param.key] ?? param.defaultValue)
-                                editingText = String(Int(display))
-                                editingParam = param
-                            } label: {
-                                Text(String(Int(param.displayValue(paramValues[param.key] ?? param.defaultValue))))
-                                    .font(.caption.monospacedDigit())
-                                    .underline()
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                paramValues[param.key] = param.defaultValue
-                                Task { await runFilter() }
-                            } label: {
-                                Image(systemName: "arrow.uturn.backward.circle")
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .disabled((paramValues[param.key] ?? param.defaultValue) == param.defaultValue)
+                Toggle("Filter", isOn: $filterOn)
+                if filterOn {
+                    Picker("Filter", selection: $selectedFilter) {
+                        ForEach(FilterKind.allCases) { filter in
+                            Text(filter.rawValue).tag(filter)
                         }
-                        Slider(
-                            value: Binding(
-                                get: { param.displayValue(paramValues[param.key] ?? param.defaultValue) },
-                                set: { paramValues[param.key] = param.modelValue(fromDisplay: $0) }
-                            ),
-                            in: param.displayRange,
-                            step: 1,
-                            onEditingChanged: { editing in
-                                if !editing { Task { await runFilter() } }
-                            }
-                        )
+                    }
+                    .pickerStyle(.segmented)
+
+                    ForEach(selectedFilter.params) { param in
+                        paramRow(param)
                     }
                 }
             }
@@ -204,7 +187,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(isProcessing)
+            .disabled(isProcessing || (!filterOn && !storyBackground))
             .padding(.horizontal)
 
             Button {
@@ -217,6 +200,53 @@ struct ContentView: View {
             .disabled(previewImage == nil || isProcessing)
             .padding(.horizontal)
         }
+    }
+
+    private func paramRow(_ param: FilterParam) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(param.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    let display = param.displayValue(value(of: param))
+                    editingText = String(Int(display))
+                    editingParam = param
+                } label: {
+                    Text(String(Int(param.displayValue(value(of: param)))))
+                        .font(.caption.monospacedDigit())
+                        .underline()
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    paramValues[param.key] = param.defaultValue
+                    Task { await render() }
+                } label: {
+                    Image(systemName: "arrow.uturn.backward.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(value(of: param) == param.defaultValue)
+            }
+            Slider(
+                value: Binding(
+                    get: { param.displayValue(value(of: param)) },
+                    set: { paramValues[param.key] = param.modelValue(fromDisplay: $0) }
+                ),
+                in: param.displayRange,
+                step: 1,
+                onEditingChanged: { editing in
+                    if !editing { Task { await render() } }
+                }
+            )
+        }
+    }
+
+    private func value(of param: FilterParam) -> Double {
+        paramValues[param.key] ?? param.defaultValue
     }
 
     private func loadPicked(_ item: PhotosPickerItem?) async {
@@ -235,39 +265,60 @@ struct ContentView: View {
             sourceHeight = normalized.height
             previewImage = nil
             paramValues = selectedFilter.defaultParamValues()
-            await runFilter()
+            await render()
         } catch {
             errorMessage = error.localizedDescription
             showError = true
         }
     }
 
-    private func runFilter() async {
-        guard let sourceRGB, sourceWidth > 0, sourceHeight > 0 else { return }
+    /// Updates the preview: first the story background, if it's on, then the
+    /// filter over all of it, so grain and colours run across the photo and
+    /// its background alike.
+    private func render() async {
+        guard let sourceImage, let sourceRGB, sourceWidth > 0, sourceHeight > 0 else { return }
         currentRequestID += 1
         let requestID = currentRequestID
-        let filter = selectedFilter
+        let filter = filterOn ? selectedFilter : nil
 
         isProcessing = true
         defer { if requestID == currentRequestID { isProcessing = false } }
 
-        let params = filter.params.reduce(into: [String: Double]()) { acc, p in
-            acc[p.key] = paramValues[p.key] ?? p.defaultValue
+        let params = (filter?.params ?? []).reduce(into: [String: Double]()) { acc, p in
+            acc[p.key] = value(of: p)
+        }
+
+        var picture = (image: sourceImage, rgb: sourceRGB, width: sourceWidth, height: sourceHeight)
+        if storyBackground {
+            let edgeBlur = value(of: StoryBackground.edgeBlur)
+            let story = await storyPicture(rgb: sourceRGB, width: sourceWidth, height: sourceHeight, edgeBlur: edgeBlur)
+            guard requestID == currentRequestID else { return }
+            guard let story else {
+                errorMessage = "Could not make a background for that photo."
+                showError = true
+                return
+            }
+            picture = story
+        }
+
+        guard let filter else {
+            previewImage = picture.image
+            return
         }
 
         do {
             let resultData = try await PythonRuntime.apply(
                 function: filter.functionName,
-                rgb: sourceRGB,
-                width: sourceWidth,
-                height: sourceHeight,
+                rgb: picture.rgb,
+                width: picture.width,
+                height: picture.height,
                 params: params
             )
             // A newer request may have started (filter switch, revert, slider
             // change) while this one was running in Python; only the latest
             // request is allowed to update the preview.
             guard requestID == currentRequestID else { return }
-            if let image = UIImage.fromRGBBytes(resultData, width: sourceWidth, height: sourceHeight) {
+            if let image = UIImage.fromRGBBytes(resultData, width: picture.width, height: picture.height) {
                 previewImage = image
             } else {
                 errorMessage = "The filter produced an unreadable image."
@@ -280,11 +331,25 @@ struct ContentView: View {
         }
     }
 
+    /// The photo on its story background, both to show and as bytes for a
+    /// filter. Made off the main thread.
+    private func storyPicture(
+        rgb: Data, width: Int, height: Int, edgeBlur: Double
+    ) async -> (image: UIImage, rgb: Data, width: Int, height: Int)? {
+        await Task.detached(priority: .userInitiated) {
+            guard let photo = UIImage.fromRGBBytes(rgb, width: width, height: height)?.cgImage,
+                  let story = StoryBackground.compose(photo, edgeBlur: edgeBlur) else { return nil }
+            let image = UIImage(cgImage: story)
+            guard let bytes = image.normalizedRGBBytes() else { return nil }
+            return (image, bytes.data, bytes.width, bytes.height)
+        }.value
+    }
+
     private func save() async {
         guard let previewImage else { return }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            errorMessage = "Photo library access was denied. Enable it in Settings to save filtered photos."
+            errorMessage = "Photo library access was denied. Enable it in Settings to save photos."
             showError = true
             return
         }
